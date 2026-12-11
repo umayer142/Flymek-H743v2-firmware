@@ -1,0 +1,118 @@
+name: Build UmayerH743v2 firmware
+
+on:
+  workflow_dispatch:
+    inputs:
+      ardupilot_ref:
+        description: "ArduPilot tag or branch (e.g. Copter-4.7.3, ArduCopter-stable, master)"
+        required: true
+        default: "ArduCopter-stable"
+      vehicles:
+        description: "Vehicles to build (space separated): copter heli plane rover sub"
+        required: true
+        default: "copter heli plane rover"
+      make_release:
+        description: "Create a GitHub Release with all files"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+env:
+  BOARD: UmayerH743v2
+
+jobs:
+  setup:
+    runs-on: ubuntu-22.04
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        run: |
+          list=$(printf '%s\n' ${{ github.event.inputs.vehicles }} | jq -R . | jq -s -c .)
+          echo "matrix=$list" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: setup
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        vehicle: ${{ fromJson(needs.setup.outputs.matrix) }}
+    steps:
+      - name: Checkout this repo (hwdef + defaults)
+        uses: actions/checkout@v4
+        with:
+          path: board
+
+      - name: Clone ArduPilot ${{ github.event.inputs.ardupilot_ref }}
+        run: |
+          git clone --depth 1 --branch "${{ github.event.inputs.ardupilot_ref }}" https://github.com/ArduPilot/ardupilot.git
+          cd ardupilot
+          git submodule update --init --recursive --depth 1 || git submodule update --init --recursive
+          git log -1 --format='ArduPilot commit: %H %s'
+
+      - name: Install build tools
+        run: |
+          cd ardupilot
+          export SKIP_AP_GRAPHIC_ENV=1 SKIP_AP_COV_ENV=1 SKIP_AP_GIT_CHECK=1 DO_AP_STM_ENV=1
+          Tools/environment_install/install-prereqs-ubuntu.sh -y
+
+      - name: Add board files
+        run: |
+          D=ardupilot/libraries/AP_HAL_ChibiOS/hwdef/$BOARD
+          mkdir -p "$D"
+          cp board/hwdef/$BOARD/hwdef.dat board/hwdef/$BOARD/hwdef-bl.dat "$D/"
+          V=${{ matrix.vehicle }}
+          cat board/defaults/common.parm board/defaults/$V.parm > "$D/defaults.parm"
+          echo "---- defaults.parm for $V ----"; cat "$D/defaults.parm"
+
+      - name: Build bootloader + ${{ matrix.vehicle }}
+        run: |
+          source ~/.profile || true
+          cd ardupilot
+          Tools/scripts/build_bootloaders.py $BOARD
+          ./waf configure --board $BOARD
+          ./waf ${{ matrix.vehicle }}
+
+      - name: Collect files
+        run: |
+          V=${{ matrix.vehicle }}
+          REF=$(echo "${{ github.event.inputs.ardupilot_ref }}" | tr '/' '-')
+          OUT=out/$BOARD-$V-$REF
+          mkdir -p "$OUT"
+          cp ardupilot/build/$BOARD/bin/*.apj "$OUT/"
+          cp ardupilot/build/$BOARD/bin/*_with_bl.hex "$OUT/" || true
+          cp ardupilot/Tools/bootloaders/${BOARD}_bl.bin ardupilot/Tools/bootloaders/${BOARD}_bl.hex "$OUT/" || true
+          cp ardupilot/libraries/AP_HAL_ChibiOS/hwdef/$BOARD/defaults.parm "$OUT/defaults-used.parm"
+          (cd ardupilot && git log -1 --format='%H %s') > "$OUT/ardupilot-commit.txt"
+          ls -la "$OUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.BOARD }}-${{ matrix.vehicle }}
+          path: out/
+          retention-days: 90
+
+  release:
+    needs: build
+    if: ${{ github.event.inputs.make_release == 'true' }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dl
+      - name: Zip each vehicle and publish a Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          REF=$(echo "${{ github.event.inputs.ardupilot_ref }}" | tr '/' '-')
+          TAG="$REF-run${{ github.run_number }}"
+          mkdir -p zips
+          for d in dl/*/*/; do n=$(basename "$d"); (cd "$(dirname "$d")" && zip -r "$GITHUB_WORKSPACE/zips/$n.zip" "$n"); done
+          ls -la zips
+          gh release create "$TAG" zips/*.zip --repo "$GITHUB_REPOSITORY" \
+            --title "UmayerH743v2 firmware - ArduPilot $REF" \
+            --notes "Built from ArduPilot ref ${{ github.event.inputs.ardupilot_ref }}. Flash .apj with Mission Planner > Load custom firmware. Bootloader (_bl.bin) only needed via ST-LINK if the bootloader changes."
