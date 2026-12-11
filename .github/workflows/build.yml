@@ -6,11 +6,11 @@ on:
       ardupilot_ref:
         description: "ArduPilot tag or branch (e.g. Copter-4.7.3, ArduCopter-stable, master)"
         required: true
-        default: "ArduCopter-stable"
+        default: "Copter-4.7.3"
       vehicles:
         description: "Vehicles to build (space separated): copter heli plane rover sub"
         required: true
-        default: "copter heli plane rover"
+        default: "copter plane"
       make_release:
         description: "Create a GitHub Release with all files"
         type: boolean
@@ -68,6 +68,14 @@ jobs:
           V=${{ matrix.vehicle }}
           cat board/defaults/common.parm board/defaults/$V.parm > "$D/defaults.parm"
           echo "---- defaults.parm for $V ----"; cat "$D/defaults.parm"
+          # Newer ArduPilot needs a NAMED board ID listed in board_types.txt
+          ID=$(awk '/^APJ_BOARD_ID/{print $2; exit}' "$D/hwdef.dat")
+          if echo "$ID" | grep -qE '^[0-9]+$'; then
+            BT=ardupilot/Tools/AP_Bootloader/board_types.txt
+            grep -qE "^AP_HW_${BOARD}[[:space:]]" "$BT" || echo "AP_HW_${BOARD}  $ID" >> "$BT"
+            sed -i "s/^APJ_BOARD_ID .*/APJ_BOARD_ID AP_HW_${BOARD}/" "$D/hwdef.dat" "$D/hwdef-bl.dat"
+            echo "Board ID $ID registered locally as AP_HW_${BOARD}"
+          fi
 
       - name: Build bootloader + ${{ matrix.vehicle }}
         run: |
