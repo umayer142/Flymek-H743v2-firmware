@@ -1,0 +1,10 @@
+# Common defaults for every vehicle on UmayerH743v2
+# Analog power modules on POWER1 / POWER2 (calibrate BATT_VOLT_MULT / BATT_AMP_PERVLT)
+BATT_MONITOR 4
+BATT2_MONITOR 4
+# DroneCAN on CAN1 (CAN GPS, radar, etc.)
+CAN_P1_DRIVER 1
+CAN_D1_PROTOCOL 1
+# Only one RC input port may be active. Default: SERIAL3 (GH-4 RC port, CRSF/ELRS/SBUS).
+# For SBUS on the servo rail instead: SERIAL3_PROTOCOL -1 and SERIAL4_PROTOCOL 23
+SERIAL4_PROTOCOL -1

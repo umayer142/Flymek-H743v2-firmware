@@ -1,0 +1,6 @@
+# ArduCopter: large agricultural Quad X with sprayer
+FRAME_CLASS 1
+FRAME_TYPE 1
+SPRAY_ENABLE 1
+SERVO5_FUNCTION 22
+SERVO6_FUNCTION 22
